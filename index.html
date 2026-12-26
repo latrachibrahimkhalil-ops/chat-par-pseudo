@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chat par pseudo</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+body{font-family:system-ui,sans-serif;margin:0;background:#ece5dd;color:#111}
+header{background:#075e54;color:#fff;padding:14px 18px;font-weight:700;font-size:20px}
+main{max-width:760px;margin:auto;padding:16px}
+.card{background:#fff;border-radius:12px;padding:18px;margin:14px 0;box-shadow:0 1px 3px #0002}
+input,button{font-size:16px;padding:11px;border-radius:8px;border:1px solid #bbb;width:100%;box-sizing:border-box;margin:6px 0}
+button{background:#128c7e;color:#fff;border:0;cursor:pointer;font-weight:600}
+button.second{background:#fff;color:#075e54;border:1px solid #128c7e}
+.hidden{display:none}.err{color:#b00020}.ok{color:#087f23}
+.user{padding:12px;border-bottom:1px solid #eee;cursor:pointer}.user:hover{background:#f5f5f5}
+#messages{height:45vh;overflow:auto;background:#e5ddd5;padding:12px;border-radius:10px}
+.bubble{max-width:75%;padding:9px 12px;border-radius:10px;margin:7px 0;clear:both;word-wrap:break-word}
+.me{background:#dcf8c6;float:right}.them{background:#fff;float:left}
+.time{font-size:11px;color:#666;text-align:right}
+.row{display:flex;gap:8px}.row input{flex:1}.row button{width:auto}
+</style></head><body>
+<header>💬 Chat par pseudo</header><main>
+<section id="auth" class="card">
+<h2>Inscription / Connexion</h2>
+<p>Inscris-toi avec ton e-mail, puis choisis ton pseudo. Aucun numéro de téléphone.</p>
+<input id="email" type="email" placeholder="Adresse e-mail" autocomplete="email">
+<input id="password" type="password" placeholder="Mot de passe (6 caractères minimum)" autocomplete="current-password">
+<button id="signup">S'inscrire</button>
+<button id="signin" class="second">Se connecter</button>
+<p id="authMsg"></p>
+</section>
+
+<section id="pseudoCard" class="card hidden">
+<h2>Choisis ton pseudo</h2>
+<input id="pseudo" placeholder="Ex. isla92" maxlength="30">
+<button id="savePseudo">Valider mon pseudo</button>
+<p id="pseudoMsg"></p>
+</section>
+
+<section id="app" class="hidden">
+<div class="card"><b id="me"></b> <button id="logout" class="second" style="width:auto;float:right">Déconnexion</button>
+<h3>Chercher un pseudo</h3>
+<div class="row"><input id="search" placeholder="Pseudo à chercher"><button id="searchBtn">Chercher</button></div>
+<div id="results"></div>
+<h3>Mes discussions</h3><div id="conversations"></div></div>
+
+<div id="chatCard" class="card hidden">
+<h3 id="chatTitle"></h3><div id="messages"></div>
+<div class="row"><input id="text" placeholder="Écris ton message…"><button id="send">Envoyer</button></div>
+<p id="chatMsg"></p></div>
+</section>
+</main>
+<script>
+const SUPABASE_URL="https://gpbciqghvjzbntlzzzzl.supabase.co";
+const SUPABASE_ANON_KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdwYmNpcWdodmp6Ym50bHp6enpsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc5NjIwMjksImV4cCI6MjExMzUzODAyOX0.PTMcxAXGbkYQAqyIb2h89Ip8MpL1zoavukMoWHrbIDA";
+const sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
+const $=id=>document.getElementById(id);
+let me=null,myProfile=null,peer=null,poll=null;
+const show=(id,on)=>$(id).classList.toggle("hidden",!on);
+function msg(id,t,ok){const e=$(id);e.textContent=t;e.className=ok?"ok":"err";}
+async function refresh(){
+ const {data:{session}}=await sb.auth.getSession(); me=session?.user||null;
+ show("auth",!me); if(!me){show("pseudoCard",false);show("app",false);return;}
+ const {data}=await sb.from("chat_profiles").select("*").eq("user_id",me.id).maybeSingle();
+ myProfile=data||null;
+ show("pseudoCard",!myProfile); show("app",!!myProfile);
+ if(myProfile){$("me").textContent="Mon pseudo : @"+myProfile.pseudo;loadConversations();}
+}
+$("signup").onclick=async()=>{
+ const {data,error}=await sb.auth.signUp({email:$("email").value.trim(),password:$("password").value,
+  options:{emailRedirectTo:location.origin+location.pathname}});
+ if(error)return msg("authMsg",error.message);
+ msg("authMsg",data.session?"Compte créé ! Choisis ton pseudo.":"Compte créé ! Vérifie ton e-mail (et les spams), clique le lien, puis connecte-toi.",true);
+ refresh();
+};
+$("signin").onclick=async()=>{
+ const {error}=await sb.auth.signInWithPassword({email:$("email").value.trim(),password:$("password").value});
+ if(error)return msg("authMsg",error.message); refresh();
+};
+$("logout").onclick=async()=>{await sb.auth.signOut();peer=null;clearInterval(poll);refresh();};
+$("savePseudo").onclick=async()=>{
+ const pseudo=$("pseudo").value.trim().toLowerCase();
+ if(!/^[a-z0-9_.-]{3,30}$/.test(pseudo))return msg("pseudoMsg","Pseudo : 3 à 30 caractères, lettres/chiffres/._-");
+ const {error}=await sb.from("chat_profiles").insert({user_id:me.id,email:me.email,pseudo});
+ if(error)return msg("pseudoMsg",error.code==="23505"?"Ce pseudo est déjà pris, essaie-en un autre.":error.message);
+ refresh();
+};
+async function search(){
+ const q=$("search").value.trim().toLowerCase();
+ let query=sb.from("chat_profiles").select("user_id,pseudo").neq("user_id",me.id).limit(30);
+ if(q)query=query.ilike("pseudo","%"+q+"%");
+ const {data,error}=await query;
+ $("results").innerHTML=error?'<p class="err">'+error.message+"</p>":
+  (data.length?data.map(u=>`<div class="user" data-id="${u.user_id}" data-pseudo="${u.pseudo}">💬 @${u.pseudo}</div>`).join(""):"<p>Aucun pseudo trouvé.</p>");
+ document.querySelectorAll("#results .user").forEach(e=>e.onclick=()=>openChat(e.dataset.id,e.dataset.pseudo));
+}
+$("searchBtn").onclick=search;
+async function loadConversations(){
+ const {data}=await sb.from("chat_messages").select("*").or(`sender_id.eq.${me.id},recipient_id.eq.${me.id}`).order("created_at",{ascending:false}).limit(100);
+ const seen=new Map();
+ for(const m of data||[]){const other=m.sender_id===me.id?m.recipient_id:m.sender_id;if(!seen.has(other))seen.set(other,m);}
+ if(!seen.size){$("conversations").innerHTML="<p>Aucune discussion. Cherche un pseudo ci-dessus.</p>";return;}
+ const {data:profiles}=await sb.from("chat_profiles").select("user_id,pseudo").in("user_id",[...seen.keys()]);
+ $("conversations").innerHTML=(profiles||[]).map(p=>`<div class="user" data-id="${p.user_id}" data-pseudo="${p.pseudo}">💬 @${p.pseudo}<br><small>${seen.get(p.user_id).body.slice(0,60)}</small></div>`).join("");
+ document.querySelectorAll("#conversations .user").forEach(e=>e.onclick=()=>openChat(e.dataset.id,e.dataset.pseudo));
+}
+async function loadMessages(){
+ if(!peer)return;
+ const {data,error}=await sb.from("chat_messages").select("*")
+  .or(`and(sender_id.eq.${me.id},recipient_id.eq.${peer.id}),and(sender_id.eq.${peer.id},recipient_id.eq.${me.id})`)
+  .order("created_at",{ascending:true}).limit(300);
+ if(error)return msg("chatMsg",error.message);
+ $("messages").innerHTML=(data||[]).map(m=>`<div class="bubble ${m.sender_id===me.id?"me":"them"}">${m.body.replace(/[<>&]/g,c=>({"<":"&lt;",">":"&gt;","&":"&amp;"}[c]))}<div class="time">${new Date(m.created_at).toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"})}</div></div>`).join("");
+ $("messages").scrollTop=$("messages").scrollHeight;
+}
+function openChat(id,pseudo){peer={id,pseudo};show("chatCard",true);$("chatTitle").textContent="Discussion avec @"+pseudo;loadMessages();clearInterval(poll);poll=setInterval(loadMessages,3000);}
+$("send").onclick=async()=>{
+ const body=$("text").value.trim(); if(!body||!peer)return;
+ const {error}=await sb.from("chat_messages").insert({sender_id:me.id,recipient_id:peer.id,body});
+ if(error)return msg("chatMsg",error.message);
+ $("text").value="";msg("chatMsg","",true);loadMessages();loadConversations();
+};
+$("text").addEventListener("keydown",e=>{if(e.key==="Enter")$("send").click();});
+sb.auth.onAuthStateChange(()=>refresh()); refresh();
+</script></body></html>
