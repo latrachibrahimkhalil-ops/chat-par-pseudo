@@ -27,6 +27,7 @@ button.second{background:#fff;color:#075e54;border:1px solid #128c7e}
 <input id="password" type="password" placeholder="Mot de passe (6 caractères minimum)" autocomplete="current-password">
 <button id="signup">S'inscrire</button>
 <button id="signin" class="second">Se connecter</button>
+<button id="forgot" class="second">Mot de passe oublié</button>
 <p id="authMsg"></p>
 </section>
 
@@ -70,12 +71,20 @@ $("signup").onclick=async()=>{
  const {data,error}=await sb.auth.signUp({email:$("email").value.trim(),password:$("password").value,
   options:{emailRedirectTo:location.origin+location.pathname}});
  if(error)return msg("authMsg",error.message);
- msg("authMsg",data.session?"Compte créé ! Choisis ton pseudo.":"Compte créé ! Vérifie ton e-mail (et les spams), clique le lien, puis connecte-toi.",true);
+ msg("authMsg",data.session?"Compte créé ! Choisis ton pseudo.":"Si cet e-mail n'a pas encore de compte, un e-mail de confirmation vient d'être envoyé : vérifie ta boîte (et les spams), clique le lien, puis connecte-toi. Si tu as déjà un compte avec cet e-mail, aucun e-mail ne part : clique « Se connecter », ou « Mot de passe oublié » si tu ne t'en souviens plus.",true);
  refresh();
 };
 $("signin").onclick=async()=>{
  const {error}=await sb.auth.signInWithPassword({email:$("email").value.trim(),password:$("password").value});
- if(error)return msg("authMsg",error.message); refresh();
+ if(error)return msg("authMsg",/invalid login credentials/i.test(error.message)?"E-mail ou mot de passe incorrect. Si tu as déjà un compte, essaie « Mot de passe oublié ».":error.message);
+ refresh();
+};
+$("forgot").onclick=async()=>{
+ const email=$("email").value.trim();
+ if(!email)return msg("authMsg","Écris d'abord ton adresse e-mail, puis clique « Mot de passe oublié ».");
+ const {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname});
+ if(error)return msg("authMsg",error.message);
+ msg("authMsg","E-mail de réinitialisation envoyé ! Vérifie ta boîte (et les spams) et clique le lien pour choisir un nouveau mot de passe.",true);
 };
 $("logout").onclick=async()=>{await sb.auth.signOut();peer=null;clearInterval(poll);refresh();};
 $("savePseudo").onclick=async()=>{
@@ -121,5 +130,16 @@ $("send").onclick=async()=>{
  $("text").value="";msg("chatMsg","",true);loadMessages();loadConversations();
 };
 $("text").addEventListener("keydown",e=>{if(e.key==="Enter")$("send").click();});
-sb.auth.onAuthStateChange(()=>refresh()); refresh();
+sb.auth.onAuthStateChange(async(event)=>{
+ if(event==="PASSWORD_RECOVERY"){
+  const nouveau=prompt("Choisis ton nouveau mot de passe (6 caractères minimum) :");
+  if(nouveau&&nouveau.length>=6){
+   const {error}=await sb.auth.updateUser({password:nouveau});
+   msg("authMsg",error?error.message:"Mot de passe changé ! Tu es connecté.",!error);
+  }else if(nouveau!==null){
+   msg("authMsg","Mot de passe trop court (6 caractères minimum). Reclique le lien de l'e-mail pour réessayer.");
+  }
+ }
+ refresh();
+}); refresh();
 </script></body></html>
